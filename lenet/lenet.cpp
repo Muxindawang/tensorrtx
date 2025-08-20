@@ -71,12 +71,16 @@ std::map<std::string, Weights> loadWeights(const std::string file)
 }
 
 // Creat the engine using only the API and not any parser.
-ICudaEngine* createLenetEngine(unsigned int maxBatchSize, IBuilder* builder, IBuilderConfig* config, DataType dt)
+void createLenetEngine(unsigned int maxBatchSize, DataType dt)
 {
-    INetworkDefinition* network = builder->createNetworkV2(0U);
-
+    // Create builder
+    IBuilder* builder = createInferBuilder(gLogger);
+    IBuilderConfig* config = builder->createBuilderConfig();
+    const uint32_t explicitBatch = 1U << static_cast<uint32_t>(
+        NetworkDefinitionCreationFlag::kEXPLICIT_BATCH);
+    INetworkDefinition* network = builder->createNetworkV2(explicitBatch);
     // Create input tensor of shape { 1, 32, 32 } with name INPUT_BLOB_NAME
-    ITensor* data = network->addInput(INPUT_BLOB_NAME, dt, Dims3{1, INPUT_H, INPUT_W});
+    ITensor* data = network->addInput(INPUT_BLOB_NAME, dt, Dims4{maxBatchSize, 1, INPUT_H, INPUT_W});
     assert(data);
 
     // Add convolution layer with 6 outputs and a 5x5 filter.
@@ -138,7 +142,7 @@ ICudaEngine* createLenetEngine(unsigned int maxBatchSize, IBuilder* builder, IBu
     builder->setMaxBatchSize(maxBatchSize);
     config->setMaxWorkspaceSize(16 << 20);
     ICudaEngine* engine = builder->buildEngineWithConfig(*network, *config);
-
+    assert(engine != nullptr);
     // Don't need the network any more
     network->destroy();
 
@@ -148,26 +152,22 @@ ICudaEngine* createLenetEngine(unsigned int maxBatchSize, IBuilder* builder, IBu
         free((void*) (mem.second.values));
     }
 
-    return engine;
-}
 
-void APIToModel(unsigned int maxBatchSize, IHostMemory** modelStream)
-{
-    // Create builder
-    IBuilder* builder = createInferBuilder(gLogger);
-    IBuilderConfig* config = builder->createBuilderConfig();
-
-    // Create model to populate the network, then set the outputs and create an engine
-    ICudaEngine* engine = createLenetEngine(maxBatchSize, builder, config, DataType::kFLOAT);
-    assert(engine != nullptr);
-
-    // Serialize the engine
-    (*modelStream) = engine->serialize();
-
+    IHostMemory* modelStream = engine->serialize();
+    std::ofstream p("lenet5.engine", std::ios::binary);
+    if (!p) {
+        std::cerr << "could not open plan output file" << std::endl;
+        return;
+    }
+    p.write(reinterpret_cast<const char*>(modelStream->data()), modelStream->size());
     // Close everything down
     engine->destroy();
+    config->destroy();
     builder->destroy();
+    modelStream->destroy();
+
 }
+
 
 void doInference(IExecutionContext& context, float* input, float* output, int batchSize)
 {
@@ -217,18 +217,7 @@ int main(int argc, char** argv)
     size_t size{0};
 
     if (std::string(argv[1]) == "-s") {
-        IHostMemory* modelStream{nullptr};
-        APIToModel(1, &modelStream);
-        assert(modelStream != nullptr);
-
-        std::ofstream p("lenet5.engine", std::ios::binary);
-        if (!p)
-        {
-            std::cerr << "could not open plan output file" << std::endl;
-            return -1;
-        }
-        p.write(reinterpret_cast<const char*>(modelStream->data()), modelStream->size());
-        modelStream->destroy();
+        createLenetEngine(1, DataType::kFLOAT);
         return 1;
     } else if (std::string(argv[1]) == "-d") {
         std::ifstream file("lenet5.engine", std::ios::binary);

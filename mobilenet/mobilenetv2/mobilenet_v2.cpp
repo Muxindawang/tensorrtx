@@ -71,19 +71,39 @@ std::map<std::string, Weights> loadWeights(const std::string file) {
 
 IScaleLayer* addBatchNorm2d(INetworkDefinition* network, std::map<std::string, Weights>& weightMap, ITensor& input,
                             std::string lname, float eps) {
+        """
+    添加2D批量归一化层。
+    :param network: TensorRT网络
+    :param weight_map: 权重映射表
+    :param input: 输入张量
+    :param layer_name: 层名称
+    :param eps: epsilon值
+    :return: 批量归一化后的输出
+    """
+    // 权重参数转换为浮点数组
+    // 缩放因子（gamma）
     float* gamma = (float*)weightMap[lname + ".weight"].values;
+    // 偏移因子
     float* beta = (float*)weightMap[lname + ".bias"].values;
+    // 均值（mean）
     float* mean = (float*)weightMap[lname + ".running_mean"].values;
+    // 方差（variance）
     float* var = (float*)weightMap[lname + ".running_var"].values;
+
+    // 获取通道数
     int len = weightMap[lname + ".running_var"].count;
     std::cout << "len " << len << std::endl;
 
     float* scval = reinterpret_cast<float*>(malloc(sizeof(float) * len));
+    // 计算缩放因子（gamma / sqrt(variance + epsilon)）
     for (int i = 0; i < len; i++) {
         scval[i] = gamma[i] / sqrt(var[i] + eps);
     }
+
+    // 创建TensorRT的weights对象
     Weights scale{DataType::kFLOAT, scval, len};
 
+    // 计算偏移量（beta - mean * gamma / sqrt(variance + epsilon)）
     float* shval = reinterpret_cast<float*>(malloc(sizeof(float) * len));
     for (int i = 0; i < len; i++) {
         shval[i] = beta[i] - mean[i] * gamma[i] / sqrt(var[i] + eps);
@@ -99,6 +119,7 @@ IScaleLayer* addBatchNorm2d(INetworkDefinition* network, std::map<std::string, W
     weightMap[lname + ".scale"] = scale;
     weightMap[lname + ".shift"] = shift;
     weightMap[lname + ".power"] = power;
+    // addScale：output = (input* scale + shift)^ power
     IScaleLayer* scale_1 = network->addScale(input, ScaleMode::kCHANNEL, shift, scale, power);
     assert(scale_1);
     return scale_1;
@@ -106,6 +127,18 @@ IScaleLayer* addBatchNorm2d(INetworkDefinition* network, std::map<std::string, W
 
 IElementWiseLayer* convBnRelu(INetworkDefinition* network, std::map<std::string, Weights>& weightMap, ITensor& input,
                               int outch, int ksize, int s, int g, std::string lname) {
+    """
+    添加卷积层、批量归一化层和ReLU激活层。
+    :param network: TensorRT网络
+    :param weight_map: 权重映射表
+    :param input: 输入张量
+    :param outch: 输出通道数
+    :param ksize: 卷积核大小
+    :param s: 步长
+    :param g: 分组数
+    :param lname: 层名称
+    :return: ReLU激活后的输出
+    """
     Weights emptywts{DataType::kFLOAT, nullptr, 0};
     int p = (ksize - 1) / 2;
     IConvolutionLayer* conv1 =
@@ -120,6 +153,8 @@ IElementWiseLayer* convBnRelu(INetworkDefinition* network, std::map<std::string,
     IActivationLayer* relu1 = network->addActivation(*bn1->getOutput(0), ActivationType::kRELU);
     assert(relu1);
 
+    // 实现ReLU6
+    // Relu6(x) = Relu(x) - Relu(x-6)
     float* shval = reinterpret_cast<float*>(malloc(sizeof(float) * 1));
     float* scval = reinterpret_cast<float*>(malloc(sizeof(float) * 1));
     float* pval = reinterpret_cast<float*>(malloc(sizeof(float) * 1));
@@ -137,7 +172,7 @@ IElementWiseLayer* convBnRelu(INetworkDefinition* network, std::map<std::string,
 
     IActivationLayer* relu2 = network->addActivation(*scale1->getOutput(0), ActivationType::kRELU);
     assert(relu2);
-
+    // addElementWise 是逐元素操作  SUB表示 output = input1 - input2
     IElementWiseLayer* ew1 =
             network->addElementWise(*relu1->getOutput(0), *relu2->getOutput(0), ElementWiseOperation::kSUB);
     assert(ew1);
@@ -146,6 +181,18 @@ IElementWiseLayer* convBnRelu(INetworkDefinition* network, std::map<std::string,
 
 ILayer* invertedRes(INetworkDefinition* network, std::map<std::string, Weights>& weightMap, ITensor& input,
                     std::string lname, int inch, int outch, int s, int exp) {
+    """
+    添加倒置残差模块。
+    :param network: TensorRT网络
+    :param weight_map: 权重映射表
+    :param input: 输入张量
+    :param lname: 层名称
+    :param inch: 输入通道数
+    :param outch: 输出通道数
+    :param s: 步长
+    :param exp: 扩展因子
+    :return: 倒置残差模块的输出
+    """
     Weights emptywts{DataType::kFLOAT, nullptr, 0};
     int hidden = inch * exp;
     bool use_res_connect = (s == 1 && inch == outch);
@@ -168,6 +215,7 @@ ILayer* invertedRes(INetworkDefinition* network, std::map<std::string, Weights>&
     }
     if (!use_res_connect)
         return bn1;
+    // 跨层连接
     IElementWiseLayer* ew3 = network->addElementWise(input, *bn1->getOutput(0), ElementWiseOperation::kSUM);
     assert(ew3);
     return ew3;
@@ -175,7 +223,8 @@ ILayer* invertedRes(INetworkDefinition* network, std::map<std::string, Weights>&
 
 // Creat the engine using only the API and not any parser.
 ICudaEngine* createEngine(unsigned int maxBatchSize, IBuilder* builder, IBuilderConfig* config, DataType dt) {
-    INetworkDefinition* network = builder->createNetworkV2(0U);
+    INetworkDefinition* network = builder->createNetworkV2(1U << static_cast<uint32_t>(
+        NetworkDefinitionCreationFlag::kEXPLICIT_BATCH));
 
     // Create input tensor of shape { 3, INPUT_H, INPUT_W } with name INPUT_BLOB_NAME
     ITensor* data = network->addInput(INPUT_BLOB_NAME, dt, Dims3{3, INPUT_H, INPUT_W});

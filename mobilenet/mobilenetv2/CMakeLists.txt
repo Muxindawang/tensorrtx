@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 2.6)
+cmake_minimum_required(VERSION 3.8)
 
 project(mobilenet)
 
@@ -16,6 +16,10 @@ link_directories(/usr/local/cuda/lib64)
 # tensorrt
 include_directories(/usr/include/x86_64-linux-gnu/)
 link_directories(/usr/lib/x86_64-linux-gnu/)
+
+
+include_directories(/home/ll/Documents/app/cuda/TensorRT-8.6.1.6/include/)
+link_directories(/home/ll/Documents/app/cuda/TensorRT-8.6.1.6/lib/)
 
 add_executable(mobilenet ${PROJECT_SOURCE_DIR}/mobilenet_v2.cpp)
 target_link_libraries(mobilenet nvinfer)

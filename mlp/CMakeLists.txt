@@ -7,6 +7,10 @@ set(CMAKE_CXX_STANDARD 14)
 include_directories(/usr/include/x86_64-linux-gnu/)
 link_directories(/usr/lib/x86_64-linux-gnu/)
 
+include_directories(/home/ll/Documents/app/cuda/TensorRT-8.6.1.6/include/)
+link_directories(/home/ll/Documents/app/cuda/TensorRT-8.6.1.6/lib/)
+
+
 # include and link dirs of cuda for inference
 include_directories(/usr/local/cuda/include)
 link_directories(/usr/local/cuda/lib64)

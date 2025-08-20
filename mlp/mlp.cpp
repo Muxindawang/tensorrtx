@@ -78,10 +78,13 @@ ICudaEngine *createMLPEngine(unsigned int maxBatchSize, IBuilder *builder, IBuil
     std::map<std::string, Weights> weightMap = loadWeights("../mlp.wts");
 
     // Create an empty network
-    INetworkDefinition *network = builder->createNetworkV2(0U);
+    const uint32_t explicitBatch = 1U << static_cast<uint32_t>(
+        NetworkDefinitionCreationFlag::kEXPLICIT_BATCH);
+    std::cout << explicitBatch << std::endl;
+    INetworkDefinition* network = builder->createNetworkV2(explicitBatch);
 
     // Create an input with proper *name
-    ITensor *data = network->addInput("data", DataType::kFLOAT, Dims3{1, 1, 1});
+    ITensor *data = network->addInput("data", DataType::kFLOAT, Dims4{maxBatchSize, 1, 1, 1});
     assert(data);
 
     // Add layer for MLP
